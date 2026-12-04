@@ -26,6 +26,8 @@
 | `ai_config.example.json` | 本仓库原创 | — | AI 配置模板 |
 | `LICENSE` | Apache License 2.0 原文 | Apache-2.0 | 与上游一致，逐字节相同 |
 | `NOTICE` | 本仓库原创 | — | Apache-2.0 §4(d) 要求的修改声明 |
+| `README.md` | 本仓库原创 | — | 本文件 |
+| `.gitignore` | 本仓库原创 | — | 挡住登录态与运行时产物 |
 
 **上游仓库的边界**：`only52607/auto-haoce` 是 FastAPI + Vue + Docker 的 Web 服务，只做到「自动阅读」，
 代码里没有任何做题接口（无 `add_topic` / `add_comment` / `upload_reading`）。
