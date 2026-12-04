@@ -1,3 +1,21 @@
+# haoce.py — 好策接口 SDK
+#
+# 本文件是 only52607/auto-haoce 的衍生作品。
+#   Copyright 2020-2022 OOOOONLY <ooooonly@foxmail.com>
+#   https://github.com/only52607/auto-haoce
+#   以 Apache License 2.0 授权，全文见本仓库 LICENSE
+#
+# 修改内容（依 Apache-2.0 §4(b)，标注已作修改）：
+#   1. 增加 cookie（_UHAO）注入鉴权，替代已失效的账号密码登录
+#   2. MB_version 由 1.2.8 更新为 20240311，UA 更新为 Android 15
+#   3. 不再把会话 cookie 落盘到本地文件
+#   4. 新增 add_topic / add_comment / upload_reading / get_topic_list /
+#      get_course_score / check_login_usable / get_book_detail /
+#      raw_post / raw_me_v2me 共 9 个接口方法
+#   5. 阅读章节解析对 viewList 结构变化做容错
+#
+# 其余文件为本仓库独立编写，详见 README.md 与 NOTICE。
+
 import json,time,aiohttp,asyncio,http,os,sys,re,uuid
 from typing import List,Optional
 

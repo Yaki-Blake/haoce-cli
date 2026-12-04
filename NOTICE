@@ -19,3 +19,11 @@ secret_store.py / usb_cookie.py / web_login.py / menu.py / brush_time.py 等）
 
 接口协议的字段名与路径经由对公开 H5 客户端的观察取得，未复制第三方项目
 （包括 Jellyu/haoce-tool）的源代码。
+
+## 沿革说明
+
+立项初期曾在本地 clone 的 auto-haoce 目录里直接改过 routers/auth.py、
+routers/book.py、webserver.py，并新增 routers/task.py、do_tasks.py、
+do_batch2.py 等文件（FastAPI + Docker 形态）。那一支只存在于本地，从未发布，
+也不在本仓库内。本仓库是同一套接口能力改写为 Windows 本地 CLI 的结果，
+特此说明以免混淆。
