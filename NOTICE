@@ -10,12 +10,15 @@ Copyright 2026 Yaki-Blake
   - 增加 cookie（_UHAO）注入鉴权，替代已失效的账号密码登录
   - MB_version 由 1.2.8 更新为 20240311，UA 更新为 Android 15
   - 不再把 cookie 落盘到本地文件
-  - 增加 book 详情、成绩单、原始请求等接口
+  - 增加 10 个函数：add_topic / add_comment / upload_reading（做题：
+    发帖 / 回复 / 摘抄）、get_topic_list、get_book_detail、get_course_score、
+    check_login_usable、raw_post、raw_me_v2me、word_count
   - 阅读章节解析对 viewList 结构变化做容错
 
 除 haoce.py 外的全部文件（tasks.py / ai_task.py / ai_client.py / pretty.py /
 secret_store.py / usb_cookie.py / web_login.py / menu.py / brush_time.py 等）
-为本项目独立编写，未复制 auto-haoce 的代码。
+为本项目独立编写，未复制 auto-haoce 的代码。haoce.py 经 difflib 逐行比对，
+675 行实质代码中 513 行（76.0%）与上游逐字未变，新增/改写 162 行（24.0%）。
 
 接口协议的字段名与路径经由对公开 H5 客户端的观察取得，未复制第三方项目
 （包括 Jellyu/haoce-tool）的源代码。

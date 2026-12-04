@@ -2,8 +2,8 @@
 
 好策阅读平台的本机命令行工具：刷阅读时长 + 做题（讨论 / 回复 / 摘抄 / 朗读 / 读书报告）。
 
-> **来源**：本项目 16 个文件中，`haoce.py` 衍生自 [only52607/auto-haoce](https://github.com/only52607/auto-haoce)（Apache-2.0），
-> 其余 15 个文件为本仓库原创。逐文件归属见下表，合规依据见「开源证明」。
+> **来源**：本项目 17 个文件中，`haoce.py` 衍生自 [only52607/auto-haoce](https://github.com/only52607/auto-haoce)（Apache-2.0），
+> 其余 16 个文件为本仓库原创。逐文件归属见下表，合规依据见「开源证明」。
 
 ## 文件来源归属
 
@@ -11,7 +11,7 @@
 
 | 文件 | 来源 | 授权 | 说明 |
 |---|---|---|---|
-| `haoce.py` | [only52607/auto-haoce](https://github.com/only52607/auto-haoce) | Apache-2.0 | **衍生作品**。675 行实质代码中 543 行（80.4%）来自上游同名文件，新增 132 行 / 9 个函数 |
+| `haoce.py` | [only52607/auto-haoce](https://github.com/only52607/auto-haoce) | Apache-2.0 | **衍生作品**。按 difflib 逐行比对：675 行实质代码中 513 行（76.0%）与上游逐字未变，新增/改写 162 行（24.0%），新增 10 个函数 |
 | `tasks.py` | 本仓库原创 | Apache-2.0 | 做题 CLI，与上游零重合 |
 | `ai_task.py` | 本仓库原创 | Apache-2.0 | AI 生成内容并提交 |
 | `ai_client.py` | 本仓库原创 | Apache-2.0 | OpenAI 兼容 LLM 客户端 |
@@ -37,7 +37,7 @@
 ## 开源证明
 
 1. `LICENSE` — Apache License 2.0 全文，11324 字节，SHA256 与上游 `auto-haoce/LICENSE` 完全一致。
-2. `NOTICE` — 依 Apache-2.0 §4(d)，列明衍生文件、上游版权人、5 项具体修改内容。
+2. `NOTICE` — 依 Apache-2.0 §4(d)，列明衍生文件、上游版权人、5 项具体修改内容（含新增的 10 个函数名）。
 3. `haoce.py` 顶部与 `README.md` 的来源表 — 双重标注衍生关系。
 4. 本仓库 git 历史完整可查，首次提交即包含以上全部文件。
 
