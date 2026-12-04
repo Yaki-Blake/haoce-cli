@@ -1,0 +1,9 @@
+# 运行必需
+requests>=2.28
+aiohttp>=3.8
+
+# AI 做题才需要（不做 AI 可以不装）
+edge-tts>=6.1          # 朗读稿合成语音
+imageio-ffmpeg>=0.4    # 自带 ffmpeg，用来把 mp3 转成平台收的 AMR
+PyYAML>=6.0            # 可选：读取 YAML 格式的凭据文件
+websockets>=11.0       # usb_cookie.py 走 CDP 时用

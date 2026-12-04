@@ -1,0 +1,14 @@
+{
+  "provider": "zhipu",
+  "model": null,
+  "base_url": null,
+  "path": null,
+  "temperature": 0.85,
+  "max_tokens": 4096,
+  "timeout": 180,
+  "retry": 3,
+  "retry_wait": 5,
+  "credentials_file": null,
+  "api_key_env": null,
+  "api_key_file": null
+}

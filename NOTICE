@@ -1,0 +1,21 @@
+好策工具包（haoce-cli）
+Copyright 2026 Yaki-Blake
+
+本产品包含由 only52607 开发的软件：
+  auto-haoce — https://github.com/only52607/auto-haoce
+  Copyright 2020-2022 OOOOONLY <ooooonly@foxmail.com>
+  以 Apache License 2.0 授权
+
+本项目中的 haoce.py 是 auto-haoce 里同名文件的衍生作品，已作修改：
+  - 增加 cookie（_UHAO）注入鉴权，替代已失效的账号密码登录
+  - MB_version 由 1.2.8 更新为 20240311，UA 更新为 Android 15
+  - 不再把 cookie 落盘到本地文件
+  - 增加 book 详情、成绩单、原始请求等接口
+  - 阅读章节解析对 viewList 结构变化做容错
+
+除 haoce.py 外的全部文件（tasks.py / ai_task.py / ai_client.py / pretty.py /
+secret_store.py / usb_cookie.py / web_login.py / menu.py / brush_time.py 等）
+为本项目独立编写，未复制 auto-haoce 的代码。
+
+接口协议的字段名与路径经由对公开 H5 客户端的观察取得，未复制第三方项目
+（包括 Jellyu/haoce-tool）的源代码。

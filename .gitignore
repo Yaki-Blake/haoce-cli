@@ -1,0 +1,28 @@
+# 登录态：绝不上传（含活 cookie，等于把账号交出去）
+_uhao.txt
+_uhao*.txt
+*.cookie
+
+# 本机 AI 配置：含各人路径/供应商选择，仓库里只放 ai_config.example.json
+ai_config.json
+ai_config.json.bak
+
+# 运行产物
+cache/
+out/
+__pycache__/
+*.pyc
+brush_latest.log
+*.log
+
+# 本机 Python / 虚拟环境
+.venv/
+venv/
+env/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
