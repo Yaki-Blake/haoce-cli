@@ -3,7 +3,7 @@
 
 链路：
     拉章节原文（corpus） -> LLM 生成讨论帖/回复/摘抄/读书报告/朗读文本
-    -> 本地字数门槛校验 -> （可选）edge-tts 合成 AMR 音频 -> 提交到好策
+    -> 本地字数门槛校验 -> （可选）本地 CosyVoice2 / edge-tts 合成 AMR 音频 -> 提交到好策
 
 安全默认：所有子命令默认 dry-run，只生成不提交；加 --go 才真写。
 key 不落盘：只从环境变量 / 外部 key 文件 / 本机 DSH 凭据文件读，不写进本目录。
@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import html
+import io
 import json
 import os
 import re
@@ -342,14 +343,70 @@ def _ffmpeg_exe():
         return "ffmpeg"
 
 
-async def tts_to_amr(text: str, out_amr: str, voice: str = "en-US-AriaNeural") -> str:
-    """edge-tts 合成 mp3，再转 AMR-NB（好策朗读只收 amr）。"""
-    os.makedirs(os.path.dirname(out_amr), exist_ok=True)
-    mp3 = os.path.splitext(out_amr)[0] + ".mp3"
+def _tts_cfg() -> tuple:
+    """返回 (backend, cosyvoice_url)。backend = cosyvoice | edge。"""
+    try:
+        cfg = load_config()
+    except Exception:
+        cfg = {}
+    backend = (cfg.get("tts_backend") or "cosyvoice").lower()
+    url = cfg.get("cosyvoice_url") or "http://127.0.0.1:8001/tts"
+    return backend, url
+
+
+async def synth_wav_cosyvoice(text: str) -> bytes:
+    """本地 CosyVoice2 POST /tts -> audio/wav 字节（音色从 ai_config.json 读，免联网）。"""
+    import aiohttp
+    _, url = _tts_cfg()
+    cfg = load_config()
+    payload = {"text": text}
+    pv = (cfg.get("cosyvoice_prompt_wav") or "").strip()
+    pt = (cfg.get("cosyvoice_prompt_text") or "").strip()
+    if pv:
+        payload["prompt_wav"] = pv
+    if pt:
+        payload["prompt_text"] = pt
+    timeout = aiohttp.ClientTimeout(total=600, sock_read=600)
+    async with aiohttp.ClientSession(timeout=timeout) as sess:
+        try:
+            async with sess.post(url, json=payload) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    raise RuntimeError(f"CosyVoice2 /tts 返回 {resp.status}: {body[:200]}")
+                return await resp.read()
+        except aiohttp.ClientError as e:
+            raise RuntimeError(
+                f"连不上本地 CosyVoice2（{url}）：{e!r}。"
+                "请先在 8001 端口启动 cosyvoice_tts_server.py --port 8001")
+
+
+async def synth_mp3_edge(text: str, voice: str) -> bytes:
+    """（可选回退）edge-tts 在线合成 mp3。"""
     import edge_tts
     communicate = edge_tts.Communicate(text, voice)
-    await communicate.save(mp3)
-    cmd = [_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", mp3,
+    buf = io.BytesIO()
+    await communicate.save(buf)
+    return buf.getvalue()
+
+
+async def tts_to_amr(text: str, out_amr: str, voice: str = "en-US-AriaNeural") -> str:
+    """文字 -> 音频 -> AMR-NB（好策朗读只收 amr）。
+
+    默认走本地 CosyVoice2（音色复刻、离线）；ai_config.json 里
+    "tts_backend": "edge" 可切回微软在线语音。
+    """
+    os.makedirs(os.path.dirname(out_amr), exist_ok=True)
+    backend, _ = _tts_cfg()
+    if backend == "edge":
+        raw = await synth_mp3_edge(text, voice)
+        ext = ".mp3"
+    else:
+        raw = await synth_wav_cosyvoice(text)
+        ext = ".wav"
+    src = os.path.splitext(out_amr)[0] + ext
+    with open(src, "wb") as f:
+        f.write(raw)
+    cmd = [_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", src,
            "-ar", "8000", "-ac", "1", "-c:a", "libopencore_amrnb", "-b:a", "12.2k", out_amr]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -364,7 +421,7 @@ def amr_duration(size: int) -> float:
 
 
 # ---------------- 回复目标 ----------------
-async def pick_reply_targets(h: HaoCe, book_id: str, limit: int = 12, max_pages: int = 8):
+async def pick_reply_targets(h: HaoCe, book_id: str, limit: int = 24, max_pages: int = 8):
     """挑可回复的同学帖子（排除老师帖和自己；正文要清洗过才喂 LLM）。
 
     注意：有的同学把标题写成一个单词（如 'choices'），标题没信息量，
@@ -451,7 +508,7 @@ async def gen_items(llm: LLMClient, h: HaoCe, ctx: dict, corpus: list, kinds: li
 
     if "topic" in kinds:
         n = gap_of(ctx, "topic")
-        for _ in range(min(want, n)):
+        for _ in range(want):
             title, body = parse_title_body(
                 await _ask(llm, prompt_topic(ctx, corpus), ctx["min_words"]["topic"], "topic"))
             items.append({"kind": "topic", "title": title, "text": body,
@@ -459,12 +516,12 @@ async def gen_items(llm: LLMClient, h: HaoCe, ctx: dict, corpus: list, kinds: li
 
     if "reply" in kinds:
         n = gap_of(ctx, "reply")
-        if n:
-            targets = await pick_reply_targets(h, book_id, limit=max(n, want))
-            print(f"  可回的同学帖 {len(targets)} 条（还差 {n} 条回复）")
+        if want:
+            targets = await pick_reply_targets(h, book_id, limit=want)
+            print(f"  可回的同学帖 {len(targets)} 条（还差 {n} 条回复，本次生成 {want} 条）")
             if not targets:
                 print(f"  《{ctx['book_title']}》暂时没有同学发帖，没法回，先跳过这一项")
-            for t in targets[:min(want, n)]:
+            for t in targets[:want]:
                 body = await _ask(llm, prompt_reply(ctx, corpus, t),
                                   ctx["min_words"]["reply"], "reply")
                 items.append({"kind": "reply", "topic_id": t["topic_id"], "text": body,
@@ -474,7 +531,7 @@ async def gen_items(llm: LLMClient, h: HaoCe, ctx: dict, corpus: list, kinds: li
 
     if "excerpt" in kinds:
         n = gap_of(ctx, "excerpt")
-        picked = pick_paragraphs(corpus, min(want, n) if n else 0)
+        picked = pick_paragraphs(corpus, want)
         for ch, para in picked:
             insight = await _ask(llm, prompt_excerpt(ctx, ch, para),
                                  ctx["min_words"]["excerpt"], "excerpt")
@@ -483,7 +540,7 @@ async def gen_items(llm: LLMClient, h: HaoCe, ctx: dict, corpus: list, kinds: li
 
     if "report" in kinds:
         n = gap_of(ctx, "report")
-        for _ in range(min(want, n)):
+        for _ in range(want):
             title, body = parse_title_body(
                 await _ask(llm, prompt_report(ctx, corpus), ctx["min_words"]["report"], "report"))
             items.append({"kind": "report", "title": title, "text": body,
@@ -491,7 +548,7 @@ async def gen_items(llm: LLMClient, h: HaoCe, ctx: dict, corpus: list, kinds: li
 
     if "reading" in kinds:
         n = gap_of(ctx, "reading")
-        picked = pick_paragraphs(corpus, min(want, n) if n else 0, seed=1)
+        picked = pick_paragraphs(corpus, want, seed=1)
         for ch, para in picked:
             text = await _ask(llm, prompt_reading(ctx, ch, para),
                               ctx["min_words"]["reading"], "reading")
@@ -597,48 +654,45 @@ async def _post_one(h: HaoCe, it: dict, book_id: str, out_dir: str, idx: int) ->
 
 # ---------------- 书目缺口一览 ----------------
 async def list_books_with_gaps(h: HaoCe):
+    """列我书架上的书 + 我的真实缺口。
 
-    data = await h.get_course_score()
-    books = data.get("books") or {}
-    items = list(books.values()) if isinstance(books, dict) else list(books)
-
-    def i(v):
-        try:
-            return int(v or 0)
-        except (TypeError, ValueError):
-            return 0
-
+    注意：不能用 get_course_score().books 的 tag_*_cnt —— 那是全课程累计数
+    （如哈利波特朗读 4842），不是"我"的完成数，会把在读书误判成已达标。
+    个人真实完成数在 get_book_detail() 的 bookJoin 里，由 get_gates 统一封装。
+    """
+    books = await h.get_books()
     rows = []
-    for b in items:
+    total = 0
+    for idx, ub in enumerate(books, 1):
+        bid = str(ub.book_id)
+        try:
+            g = await get_gates(h, bid)
+        except Exception as e:
+            print(f"  {bid} 取门槛失败：{e!r}")
+            continue
+        total += 1
+        need = g["need"]
+        have = g["have"]
         pairs = [
-            ("讨论帖", i(b.get("user_topic")), i(b.get("topic_cnt"))),
-            ("讨论回复", i(b.get("user_comment")), i(b.get("comment_cnt"))),
-            ("朗读", i(b.get("tag_3_config")), i(b.get("tag_3_cnt"))),
-            ("读书报告", i(b.get("tag_5_config")), i(b.get("tag_5_cnt"))),
-            ("摘抄", i(b.get("tag_6_config")), i(b.get("tag_6_cnt"))),
+            ("讨论帖", need["topic"], have["topic"]),
+            ("讨论回复", need["reply"], have["reply"]),
+            ("朗读", need["reading"], have["reading"]),
+            ("读书报告", need["report"], have["report"]),
+            ("摘抄", need["excerpt"], have["excerpt"]),
         ]
         miss = [(k, n, hv) for k, n, hv in pairs if hv < n]
-        if not miss:
-            continue
-        # 一项一列，格子写「已有/要求」，不达标打 ✘，达标留空
-        cells = []
-        for _, n, hv in pairs:
-            if hv >= n:
-                cells.append("—")
-            else:
-                cells.append(f"{hv}/{n} ✘")
+        cells = ["—" if hv >= n else f"{hv}/{n} ✘" for _, n, hv in pairs]
         total_need = sum(n for _, n, _ in miss)
         total_have = sum(hv for _, _, hv in miss)
-        rows.append([b.get("book_id"), truncate(b.get("book") or "", 24)] + cells
+        rows.append([bid, truncate(g["book_title"] or "", 80)] + cells
                     + [f"{total_have}/{total_need}"])
 
-    print(section(f"课程书目里还没做完的书（共 {len(items)} 本，其中 {len(rows)} 本有缺口）"))
+    print(section(f"我的书架 · 还没做完的书（共 {total} 本，其中 {len(rows)} 本有缺口）"))
     if not rows:
-        print("全部书目都已达标 ✔")
+        print("书架上的书全部达标 ✔")
         return
     print(table(["书号", "书名", "讨论帖", "讨论回复", "朗读", "读书报告", "摘抄", "合计"],
                 rows, aligns=[">", "<", ">", ">", ">", ">", ">", ">"]))
-
 
 # ---------------- 主流程 ----------------
 async def main():
@@ -646,7 +700,7 @@ async def main():
     ap.add_argument("--book", default=None, help="书号（--books 可列全部）")
     ap.add_argument("--kind", default="all",
                     help=f"要生成的任务，逗号分隔：{','.join(TASK_KINDS)} 或 all")
-    ap.add_argument("--count", type=int, default=3, help="每种任务最多生成几条")
+    ap.add_argument("--count", type=int, default=3, help="每种任务生成几条（按输入数，不受缺口限制）")
     ap.add_argument("--go", action="store_true", help="真提交（不加只生成不提交）")
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
     ap.add_argument("--provider", default=None, help="覆盖 ai_config.json 的 provider")

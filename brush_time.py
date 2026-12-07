@@ -164,7 +164,7 @@ def main():
     print(f"book {args.book} novel_id {novel_id} 章节 {len(chapters)} 当前累计 {before}s "
           f"({before/3600:.2f}h) mslad={mslad[:8]}… 模式={'WRITE' if args.write else 'DRY-RUN'}")
 
-    order = sorted(chapters, key=lambda c: dtime_map.get(c["cp_id"], 0))
+    order = sorted([c for c in chapters if c["cp_id"] in dtime_map], key=lambda c: dtime_map[c["cp_id"]])
     pages_seen = {c["cp_id"]: 0 for c in chapters}
     gained = 0
     rnd = 0

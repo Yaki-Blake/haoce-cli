@@ -26,3 +26,8 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 本机备份与测试临时文件（不上传）
+*.bak
+*.bak-*
+_tf_*.txt

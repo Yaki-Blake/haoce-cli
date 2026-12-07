@@ -109,30 +109,32 @@ def fmt_hms(sec):
     return f"{sec // 3600}h{(sec % 3600) // 60:02d}m{sec % 60:02d}s ({sec}s)"
 
 
-def status(s, book_id=None):
+def status(s, book_id=None, detail_only=False):
     """打印账号阅读状态：人话表格，别再 dump 原始字段。"""
     from pretty import fmt_dur, fmt_num, mark, section, table, truncate
 
-    j = s.post(BASE + "/book/me/v2me", data=mb(), headers=headers(), timeout=20).json()
-    tj = j.get("data", {}).get("tj", {})
-    v = tj.get("view", {})
-    today = tj.get("today", {})
+    if not detail_only:
+        j = s.post(BASE + "/book/me/v2me", data=mb(), headers=headers(), timeout=20).json()
+        tj = j.get("data", {}).get("tj", {})
+        v = tj.get("view", {})
+        today = tj.get("today", {})
 
-    print(section("阅读总览"))
-    print(table(
-        ["指标", "数值"],
-        [["累计阅读时长", fmt_dur(v.get("time", 0))],
-         ["读完书目", f"{v.get('finish', 0)} / {v.get('novel_cnt', 0)} 本"],
-         ["章节数", f"{v.get('cp', 0)} 章"],
-         ["累计字数", f"{fmt_num(v.get('word', 0))} 字"],
-         ["今日阅读", fmt_dur(today.get("time_today", 0))],
-         ["今日排名", str(today.get("rank") or "—")]],
-        aligns=["<", ">"]))
+    if not detail_only:
+        print(section("阅读总览"))
+        print(table(
+            ["指标", "数值"],
+            [["累计阅读时长", fmt_dur(v.get("time", 0))],
+             ["读完书目", f"{v.get('finish', 0)} / {v.get('novel_cnt', 0)} 本"],
+             ["章节数", f"{v.get('cp', 0)} 章"],
+             ["累计字数", f"{fmt_num(v.get('word', 0))} 字"],
+             ["今日阅读", fmt_dur(today.get("time_today", 0))],
+             ["今日排名", str(today.get("rank") or "—")]],
+            aligns=["<", ">"]))
 
     b = s.post(BASE + "/book/user/", data=mb("v2bookMy"),
                headers=headers("v2bookMy"), timeout=20).json()
     books = b.get("data", {}).get("me_book", [])
-    if books:
+    if books and not detail_only:
         print(section("书目任务"))
         rows = []
         for it in books:
@@ -151,7 +153,7 @@ def status(s, book_id=None):
                 if need_i <= 0:
                     continue
                 cells.append(f"{name} {have_i}/{need_i} {mark(have_i, need_i)}")
-            rows.append([it.get("book_id"), truncate(bj.get("book") or "", 28),
+            rows.append([it.get("book_id"), truncate(bj.get("book") or "", 80),
                          "  ".join(cells) or "无要求"])
         print(table(["书号", "书名", "任务完成情况"], rows, aligns=[">", "<", "<"]))
 

@@ -40,11 +40,6 @@ def do_login():
         print(f"登录出错：{type(e).__name__}: {e}")
 
 
-def do_gates():
-    print("\n--- 做题还差多少（各项达标情况）---")
-    run([sys.executable, "-u", os.path.join(HERE, "tasks.py"), "gates"])
-
-
 def do_score():
     print("\n--- 成绩单（老师打分 + 各项完成度）---")
     run([sys.executable, "-u", os.path.join(HERE, "tasks.py"), "score"])
@@ -54,10 +49,6 @@ def do_usb_cookie():
     print("\n--- USB 提取 cookie（手机 Chrome 已登录好策）---")
     run([sys.executable, "-u", os.path.join(HERE, "usb_cookie.py")])
 
-
-def do_ai_books():
-    print("\n--- 课程里还有缺口的书 ---")
-    run([sys.executable, "-u", os.path.join(HERE, "ai_task.py"), "--books"])
 
 def do_ai_config():
     print("\n--- 设置 AI 接口（供应商 / 模型 / 地址 / key）---")
@@ -71,15 +62,184 @@ def do_ai_config():
         run([sys.executable, "-u", os.path.join(HERE, "ai_task.py"), "--test"])
 
 
+def show_books_progress():
+    """列全部书架书的任务进度（排好序、带序号），返回选中的书号或 None。"""
+    import asyncio
+    from haoce import HaoCe
+    from tasks import load_cookie
+    from pretty import table, truncate
+    from ai_task import get_gates
+
+    async def fetch():
+        h = HaoCe("cli", "unused", cookie=load_cookie())
+        try:
+            books = await h.get_books()
+            gates = {}
+            for ub in books:
+                gates[str(ub.book_id)] = await get_gates(h, str(ub.book_id))
+        finally:
+            await h.close()
+        return books, gates
+
+    try:
+        books, gates = asyncio.run(fetch())
+    except Exception as e:
+        print(f"读书架出错：{type(e).__name__}: {e}")
+        return None, None
+
+    pairs = [("topic", "讨论"), ("reply", "回复"), ("reading", "朗读"),
+             ("report", "报告"), ("excerpt", "摘抄")]
+    enriched = []
+    for ub in books:
+        bid = str(ub.book_id)
+        name = getattr(ub.book_info, "name", "") or ""
+        g = gates.get(bid, {}) or {}
+        need = g.get("need", {}) or {}
+        have = g.get("have", {}) or {}
+        cells = []
+        miss = 0
+        for key, _ in pairs:
+            n = int(need.get(key, 0) or 0)
+            hv = int(have.get(key, 0) or 0)
+            cells.append("—" if (not n or hv >= n) else f"{hv}/{n}✘")
+            if n and hv < n:
+                miss += n - hv
+        enriched.append((bid, name, cells, miss))
+    enriched.sort(key=lambda x: (-x[3], x[0]))
+
+    print("\n--- 全部书目任务进度（缺得多的排前面）---")
+    if not enriched:
+        print("书架上没有书。")
+        return None, None
+    rows = [[str(i), bid, truncate(name, 80)] + cells
+            for i, (bid, name, cells, _) in enumerate(enriched, 1)]
+    print(table(["#", "书号", "书名"] + [p[1] for p in pairs], rows,
+                aligns=[">", ">", "<", ">", ">", ">", ">", ">"]))
+    all_bids = [b[0] for b in enriched]
+    choice = input("填序号看某本书详细进度（回车 = 展示全部书籍）: ").strip()
+    if not choice:
+        return "all", all_bids
+    if choice.isdigit():
+        n = int(choice)
+        if 1 <= n <= len(enriched):
+            return enriched[n - 1][0], all_bids
+    print("填序号就行。")
+    return None, all_bids
+
+
+def _show_book_detail(bid):
+    """展开单本书的详细进度：门槛表 + 章节明细。"""
+    print(f"\n--- 书号 {bid} 的详细进度 ---")
+    run([sys.executable, "-u", os.path.join(HERE, "tasks.py"), "gates", "--book", bid])
+    s = web_login.new_session()
+    if web_login.load_cookie(s) and web_login.is_logged_in(s):
+        try:
+            web_login.status(s, bid, detail_only=True)
+        except Exception as e:
+            print(f"查询阅读情况出错：{type(e).__name__}: {e}")
+
+
+def do_progress():
+    """看书目进度：默认列全部书，选序号看单本，回车看全部书的详情。"""
+    choice, all_bids = show_books_progress()
+    if not choice:
+        return
+    if choice == "all":
+        for bid in all_bids:
+            _show_book_detail(bid)
+    else:
+        _show_book_detail(choice)
+
+
+def show_shelf_and_pick():
+    """列当前书架（在读清单）+ 我的各项缺口，让用户挑一本，返回书号。"""
+    import asyncio
+    from haoce import HaoCe
+    from tasks import load_cookie
+    from pretty import table, truncate
+    from ai_task import get_gates
+
+    async def fetch():
+        h = HaoCe("cli", "unused", cookie=load_cookie())
+        try:
+            books = await h.get_books()
+            gates = {}
+            for ub in books:
+                gates[str(ub.book_id)] = await get_gates(h, str(ub.book_id))
+        finally:
+            await h.close()
+        return books, gates
+
+    try:
+        books, gates = asyncio.run(fetch())
+    except Exception as e:
+        print(f"读书架出错：{type(e).__name__}: {e}")
+        return None
+
+    rows = []
+    order = []
+    for idx, ub in enumerate(books, 1):
+        bid = str(ub.book_id)
+        order.append(bid)
+        name = truncate(getattr(ub.book_info, "name", "") or "", 80)
+        g = gates.get(bid, {})
+        need = g.get("need", {})
+        have = g.get("have", {})
+        pairs = [
+            ("topic", "讨论"), ("reply", "回复"), ("reading", "朗读"),
+            ("report", "报告"), ("excerpt", "摘抄"),
+        ]
+        cells = []
+        for key, _ in pairs:
+            n = need.get(key, 0) or 0
+            hv = have.get(key, 0) or 0
+            cells.append("—" if not n or hv >= n else f"{hv}/{n}✘")
+        rows.append([str(idx), bid, name] + cells)
+
+    print("\n--- 我的书架（当前在读）---")
+    if not rows:
+        print("书架上没有书。")
+        return None
+    print(table(["#", "书号", "书名", "讨论", "回复", "朗读", "报告", "摘抄"], rows,
+                aligns=[">", ">", "<", ">", ">", ">", ">", ">"]))
+    choice = input("选哪本？填序号或书号（回车取消）: ").strip()
+    if not choice:
+        return None
+    if choice.isdigit():
+        n = int(choice)
+        if 1 <= n <= len(order):
+            return order[n - 1]
+        return choice
+    print("填序号或书号（都只要数字）。")
+    return None
+
 def do_ai_task():
     print("\n--- AI 做题（用大模型写内容，默认只生成不提交）---")
-    book = input("做哪本书？填书号（先选菜单 8 能看到全部有缺口的书）: ").strip()
-    if not book.isdigit():
-        print("书号是纯数字，回菜单选 8 看一眼再填。")
+    book = show_shelf_and_pick()
+    if not book:
         return
-    print("  可选：讨论帖 topic、讨论回复 reply、摘抄 excerpt、读书报告 report、朗读 reading")
-    kind = input("做哪几项？逗号分隔（回车 = 全部都做）: ").strip() or "all"
-    cnt = input("每项最多写几条？（回车 = 3）: ").strip() or "3"
+    print(f"  已选书号 {book}")
+    print("  做哪项？填序号，多个用逗号分隔（回车 = 全部都做）")
+    print("    1. 发起讨论帖 topic")
+    print("    2. 回复他人帖 reply")
+    print("    3. 摘抄 excerpt")
+    print("    4. 读书报告 report")
+    print("    5. 朗读 reading")
+    raw = input("  做哪几项？（回车 = 全部）: ").strip()
+    KIND_BY_NO = {"1": "topic", "2": "reply", "3": "excerpt", "4": "report", "5": "reading"}
+    if not raw:
+        kind = "all"
+    else:
+        mapped = []
+        for x in [s.strip() for s in raw.replace("，", ",").split(",") if s.strip()]:
+            if x in KIND_BY_NO:
+                mapped.append(KIND_BY_NO[x])
+            elif x in {"topic", "reply", "excerpt", "report", "reading", "all"}:
+                mapped.append(x)
+            else:
+                print(f"    不认识的选项「{x}」，已忽略")
+        kind = ",".join(dict.fromkeys(mapped)) or "all"
+    cnt = input("每项写几条？（回车 = 3，想多交就填大点）: ").strip() or "3"
     cmd = [sys.executable, "-u", os.path.join(HERE, "ai_task.py"),
            "--book", book, "--kind", kind, "--count", cnt]
     go = input("要真的发到平台上吗？输入 y 确认（直接回车 = 只看内容不提交）: ").strip().lower()
@@ -93,6 +253,17 @@ def do_ai_task():
         run([sys.executable, "-u", os.path.join(HERE, "tasks.py"),
              "gates", "--book", book])
 
+
+def do_voice():
+    """调用本地音色管理脚本（切换 / 添加好策朗读音色）。"""
+    venv_py = r"F:\devenv\cosyvoice-venv\Scripts\python.exe"
+    script = os.path.join(HERE, "haoce_voice.py")
+    if not os.path.exists(venv_py):
+        venv_py = sys.executable
+    try:
+        subprocess.run([venv_py, "-u", script], cwd=HERE, check=False)
+    except Exception as e:
+        print(f"执行出错：{type(e).__name__}: {e}")
 
 def run(cmd):
     try:
@@ -118,23 +289,14 @@ def wait_any_key():
             pass
 
 
-def do_status():
-    print("\n--- 当前时长 / 阅读情况 ---")
-    s = web_login.new_session()
-    if not (web_login.load_cookie(s) and web_login.is_logged_in(s)):
-        print("未登录或 cookie 已失效，请先选 1 登录。")
-        return
-    try:
-        web_login.status(s)
-    except Exception as e:
-        print(f"查询出错：{type(e).__name__}: {e}")
-
-
 def do_brush():
     print("\n--- 开始刷时长 ---")
     s = web_login.new_session()
     if not (web_login.load_cookie(s) and web_login.is_logged_in(s)):
         print("未登录或 cookie 已失效，请先选 1 登录。")
+        return
+    book = show_shelf_and_pick()
+    if not book:
         return
     raw = input("要刷多少秒（3600=1小时，7200=2小时，直接回车=3600）: ").strip()
     if not raw:
@@ -149,7 +311,7 @@ def do_brush():
     # 后台脱离启动：关掉本窗口后子进程照常跑，输出写日志留痕
     log_path = os.path.join(HERE, "brush_latest.log")
     cmd = [sys.executable, "-u", os.path.join(HERE, "brush_time.py"),
-           "--target", str(sec), "--write"]
+           "--book", book, "--target", str(sec), "--write"]
     flags = 0
     if os.name == "nt":
         flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8)
@@ -160,7 +322,14 @@ def do_brush():
         subprocess.Popen(cmd, cwd=HERE, creationflags=flags, env=env,
                          stdin=subprocess.DEVNULL, stdout=log,
                          stderr=subprocess.STDOUT, close_fds=True)
-    print("\n后台服务已挂起，当前页面可以关闭了")
+    from datetime import datetime, timedelta
+    eta = datetime.now() + timedelta(seconds=sec)
+    h = sec // 3600
+    mi = sec % 3600 // 60
+    dur = (f"{h} 小时 {mi} 分" if h and mi else f"{h} 小时" if h else f"{mi} 分钟")
+    print(f"\n后台服务已挂起，打算刷 {dur}（书号 {book}）")
+    print(f"预计结束时间：{eta.strftime('%Y-%m-%d %H:%M')}（实际可能有几分钟浮动）")
+    print("当前页面可以关闭了")
     print("点击任意键关闭当前页面")
     sys.stdout.flush()
     wait_any_key()          # 等用户自己按键再关窗
@@ -171,33 +340,30 @@ def main():
     while True:
         print("\n========== 好策刷时长 + 做题 ==========")
         print("  1. 登录（账号 + 密码）")
-        print("  2. 看阅读情况（时长 / 字数 / 章节）")
+        print("  2. 看书目进度（全部书任务进度，选序号看详情）")
         print("  3. 开始刷时长")
-        print("  4. 看做题完成度（各项还差多少）")
-        print("  5. USB 提取 cookie（网页登录失效时用手机）")
-        print("  6. 看成绩单（老师打分 + 完成度）")
-        print("  7. AI 做题（写讨论 / 回复 / 摘抄 / 报告 / 朗读）")
-        print("  8. 看课程里哪些书还差任务")
-        print("  9. 设置 AI 接口（key / 地址 / 模型）")
+        print("  4. AI 做题（写讨论 / 回复 / 摘抄 / 报告 / 朗读）")
+        print("  5. 成绩单（老师打分 + 完成度）")
+        print("  6. USB 提取 cookie（网页登录失效时用手机）")
+        print("  7. 换朗读音色（男声 / 女声 / 添加新音色）")
+        print("  8. 设置 AI 接口（key / 地址 / 模型）")
         print("  0. 退出")
         choice = input("请选择: ").strip()
         if choice == "1":
             do_login()
         elif choice == "2":
-            do_status()
+            do_progress()
         elif choice == "3":
             do_brush()
         elif choice == "4":
-            do_gates()
-        elif choice == "5":
-            do_usb_cookie()
-        elif choice == "6":
-            do_score()
-        elif choice == "7":
             do_ai_task()
+        elif choice == "5":
+            do_score()
+        elif choice == "6":
+            do_usb_cookie()
+        elif choice == "7":
+            do_voice()
         elif choice == "8":
-            do_ai_books()
-        elif choice == "9":
             do_ai_config()
         elif choice == "0":
             print("bye")
