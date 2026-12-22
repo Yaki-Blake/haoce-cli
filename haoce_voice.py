@@ -13,13 +13,26 @@ CATALOG   = os.path.join(CV, "voice_catalog.json")
 HAOCE_CFG = os.path.join(HERE, "ai_config.json")
 FFBIN     = r"F:\devenv\ffmpeg\ffmpeg-master-latest-win64-gpl\bin"
 FFMPEG    = os.path.join(FFBIN, "ffmpeg.exe")
-DEFAULT_WAV = "黄义威英文.wav"
-DEFAULT_TXT = "黄义威英文.txt"
-
-
 def read_json(p):
     with open(p, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _default_ref():
+    """默认参考音频/文本名：优先读本地 ai_config.json（gitignored，不进仓库），
+    取不到就用中性占位名。避免把用户真实姓名写进公开仓库。"""
+    try:
+        cfg = read_json(HAOCE_CFG)
+        wav = (cfg.get("cosyvoice_prompt_wav") or "").strip()
+        if wav:
+            stem = os.path.splitext(os.path.basename(wav))[0]
+            return os.path.basename(wav), stem + ".txt"
+    except Exception:
+        pass
+    return "voice_ref.wav", "voice_ref.txt"
+
+
+DEFAULT_WAV, DEFAULT_TXT = _default_ref()
 
 
 def write_json(p, o):
