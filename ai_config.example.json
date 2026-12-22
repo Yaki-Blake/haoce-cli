@@ -15,6 +15,9 @@
   "credentials_file": null,
   "api_key_env": null,
   "api_key_file": null,
+  "tts_provider": "local",
+  "tts_api_key_env": null,
+  "tts_api_key_file": null,
   "cosyvoice_python": "F:\\Qwen3-TTS-12Hz-1.7B-Base\\.venv\\Scripts\\python.exe",
   "cosyvoice_server": "F:\\Qwen3-TTS-12Hz-1.7B-Base\\qwen_tts_server.py",
   "cosyvoice_autostart": true

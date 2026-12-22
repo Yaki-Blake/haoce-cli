@@ -439,6 +439,9 @@ async def synth_wav_cosyvoice(text: str) -> bytes:
     import aiohttp
     _, url = _tts_cfg()
     cfg = load_config()
+    from tts_config import resolve_tts_key
+    tts_key, _ = resolve_tts_key(cfg)
+    headers = {"Authorization": f"Bearer {tts_key}"} if tts_key else {}
     await asyncio.to_thread(_ensure_local_tts)
     chunks = split_text_for_tts(text)
     if not chunks:
@@ -457,10 +460,12 @@ async def synth_wav_cosyvoice(text: str) -> bytes:
     async with aiohttp.ClientSession(timeout=timeout) as sess:
         for index, chunk in enumerate(chunks, 1):
             try:
-                async with sess.post(url, json={"text": chunk, "max_chars": MAX_CHUNK_WEIGHT, **base}) as resp:
+                async with sess.post(url, json={"text": chunk, "max_chars": MAX_CHUNK_WEIGHT, **base},
+                                     headers=headers) as resp:
                     if resp.status != 200:
                         body = await resp.text()
-                        raise RuntimeError(f"Qwen3-TTS /tts 返回 {resp.status}: {body[:200]}")
+                        key_hint = "（key 无效或未设置，菜单 9 可重设语音合成 key）" if resp.status in (401, 403) else ""
+                        raise RuntimeError(f"TTS /tts 返回 {resp.status}{key_hint}: {body[:200]}")
                     parts.append(await resp.read())
             except aiohttp.ClientError as e:
                 raise RuntimeError(

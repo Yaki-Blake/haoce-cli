@@ -251,6 +251,16 @@ def do_ai_task():
              "gates", "--book", book])
 
 
+def do_tts_key():
+    """设置语音合成（TTS）供应商和 API key（DPAPI 加密存本机）。"""
+    print("\n--- 设置语音合成接口（TTS API key）---")
+    try:
+        from tts_config import edit_tts_config_interactive
+        edit_tts_config_interactive()
+    except Exception as e:
+        print(f"配置出错：{type(e).__name__}: {e}")
+
+
 def do_voice():
     """调用本地音色管理脚本（切换 / 添加好策朗读音色）。"""
     venv_py = r"F:\devenv\cosyvoice-venv\Scripts\python.exe"
@@ -344,6 +354,7 @@ def main():
         print("  6. USB 提取 cookie（网页登录失效时用手机）")
         print("  7. 换朗读音色（男声 / 女声 / 添加新音色）")
         print("  8. 设置 AI 接口（key / 地址 / 模型）")
+        print("  9. 设置语音合成接口（TTS API key）")
         print("  0. 退出")
         choice = input("请选择: ").strip()
         if choice == "1":
@@ -362,6 +373,8 @@ def main():
             do_voice()
         elif choice == "8":
             do_ai_config()
+        elif choice == "9":
+            do_tts_key()
         elif choice == "0":
             print("bye")
             break
