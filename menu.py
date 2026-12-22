@@ -1,3 +1,5 @@
+import tts_config
+
 """好策刷时长 - 交互式菜单。
 
 只依赖 Python + requests。菜单：登录 / 看时长 / 刷时长 / 退出。
@@ -343,6 +345,35 @@ def do_brush():
     sys.exit(42)  # 特殊退出码：bat 里 pause 等任意键后关窗
 
 
+
+def do_tts_key():
+    """为语音合成供应商设置 API key。"""
+    print("-" * 50)
+    print("  供应商：")
+    print("  1. OpenAI 兼容接口（默认智谱 GLM）")
+    print("  2. CosyVoice 官方")
+    print("  3. 通义千问（阿里）")
+    print("  0. 本地 Qwen3-TTS（无需 key）")
+    k = input("  选择：").strip()
+    if k == "0":
+        provider = "local"
+    elif k == "1":
+        provider = "openai"
+    elif k == "2":
+        provider = "cosyvoice"
+    elif k == "3":
+        provider = "tongyi"
+    else:
+        print("  无效选择")
+        return
+    key = input("  请粘贴 API key：").strip()
+    if not key:
+        print("  未输入 key")
+        return
+    if tts_config.set_tts_key(provider, key):
+        print("  已保存（加密存入 %LOCALAPPDATA%\\haoce_ai\\）")
+    else:
+        print("  保存失败")
 def main():
     while True:
         print("\n========== 好策刷时长 + 做题 ==========")
