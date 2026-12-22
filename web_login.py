@@ -157,29 +157,6 @@ def status(s, book_id=None, detail_only=False):
                          "  ".join(cells) or "无要求"])
         print(table(["书号", "书名", "任务完成情况"], rows, aligns=[">", "<", "<"]))
 
-    if not book_id:
-        book_id = books[0].get("book_id") if books else None
-    if not book_id:
-        return
-    r = s.post(BASE + "/app/bookOne/detail/" + str(book_id), data=mb("bookOne"),
-               headers=headers("bookOne"), timeout=20).json()
-    isbn = r.get("data", {}).get("book", {}).get("isbn", {})
-    novel_id = isbn.get("novel_id")
-    g = s.post(BASE + f"/book/novel/getView/{novel_id}", data=mb("bookOne"),
-               headers=headers("readerFull"), timeout=20).json()
-    vlist = g.get("data", {}).get("vList", {}) or {}
-    tot = sum(int(x.get("dtime") or 0) for x in vlist.values())
-    rows = []
-    for _, x in sorted(vlist.items(), key=lambda kv: kv[1].get("cp_id", "")):
-        dtime = int(x.get("dtime") or 0)
-        prog = int(x.get("progress") or 0)
-        rows.append([x.get("cp_id"), fmt_dur(dtime), f"{fmt_num(x.get('word', 0))} 字",
-                     f"{prog / 100:.0f}%", "✔" if prog >= 10000 else "✘"])
-    if rows:
-        print(section(f"章节明细（书 {book_id}，共 {len(rows)} 章，"
-                     f"累计 {fmt_dur(tot)}）"))
-        print(table(["章节", "阅读时长", "字数", "进度", "读完"],
-                    rows, aligns=[">", ">", ">", ">", "^"]))
 
 
 

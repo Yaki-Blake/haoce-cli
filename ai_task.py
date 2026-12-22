@@ -3,7 +3,7 @@
 
 链路：
     拉章节原文（corpus） -> LLM 生成讨论帖/回复/摘抄/读书报告/朗读文本
-    -> 本地字数门槛校验 -> （可选）本地 CosyVoice2 / edge-tts 合成 AMR 音频 -> 提交到好策
+    -> 本地字数门槛校验 -> （可选）本地 Qwen3-TTS / edge-tts 合成 AMR 音频 -> 提交到好策
 
 安全默认：所有子命令默认 dry-run，只生成不提交；加 --go 才真写。
 key 不落盘：只从环境变量 / 外部 key 文件 / 本机 DSH 凭据文件读，不写进本目录。
@@ -22,7 +22,13 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
+import threading
+import time
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -33,12 +39,16 @@ except Exception:
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from ai_client import LLMClient, LLMError, LLMKeyMissing, describe, load_config, save_config  # noqa: E402
+from ai_client import (  # noqa: E402
+    LLMClient, LLMError, LLMKeyMissing, apply_provider, describe, load_config, save_config,
+)
 from haoce import HaoCe  # noqa: E402
 from pretty import bar, mark, section, table, truncate  # noqa: E402
+from qwen_chunks import MAX_CHUNK_WEIGHT, merge_wav_bytes, split_text_for_tts  # noqa: E402
 from tasks import hc_word_count, load_cookie  # noqa: E402
 
 CACHE_DIR = os.path.join(HERE, "cache")
+LOCAL_TTS_LOCK = threading.Lock()
 
 # 不想回复的 uid（老师 / 助教 / 自己），逗号分隔；自己的 uid 会自动加进去
 SKIP_UIDS_ENV = "HC_SKIP_UIDS"
@@ -184,10 +194,16 @@ async def get_gates(h: HaoCe, book_id: str) -> dict:
         except (TypeError, ValueError):
             return 0
 
+    isbn = book.get("isbn") or {}
+    rt = await h.get_book_read_time(book_id, novel_id=isbn.get("novel_id"))
+
     return {
         "book_id": str(book_id),
         "book_title": book.get("book") or book_id,
         "writer": book.get("book_writer") or "",
+        "read_time": rt["seconds"],
+        "read_chapters": rt["read_chapters"],
+        "total_chapters": rt["total_chapters"],
         "need": {
             "topic": num("user_topic"),
             "reply": num("user_comment"),
@@ -344,40 +360,115 @@ def _ffmpeg_exe():
 
 
 def _tts_cfg() -> tuple:
-    """返回 (backend, cosyvoice_url)。backend = cosyvoice | edge。"""
+    """返回 (backend, cosyvoice_url)。backend = qwen | cosyvoice | edge。"""
     try:
         cfg = load_config()
     except Exception:
         cfg = {}
-    backend = (cfg.get("tts_backend") or "cosyvoice").lower()
+    backend = (cfg.get("tts_backend") or "qwen").lower()
     url = cfg.get("cosyvoice_url") or "http://127.0.0.1:8001/tts"
     return backend, url
 
 
+def _local_tts_base(url: str) -> str:
+    base = (url or "").strip().rstrip("/")
+    return base[:-4] if base.endswith("/tts") else base
+
+
+def _local_tts_health(cfg: dict) -> bool:
+    try:
+        with urlopen(_local_tts_base(cfg.get("cosyvoice_url") or "") + "/health",
+                     timeout=2) as resp:
+            payload = json.loads(resp.read(4096).decode("utf-8", "replace"))
+        return bool(payload.get("ok")) and payload.get("backend") == "qwen3-tts"
+    except Exception:
+        return False
+
+
+def _spawn_local_tts(cfg: dict) -> None:
+    python = (cfg.get("cosyvoice_python") or "").strip()
+    server = (cfg.get("cosyvoice_server") or "").strip()
+    for label, path in (("Python", python), ("服务脚本", server)):
+        if not path or not os.path.isfile(path):
+            raise RuntimeError(f"找不到本地 Qwen3-TTS {label}：{path or '(空)'}")
+    try:
+        port = urlsplit(_local_tts_base(cfg.get("cosyvoice_url") or "")).port or 8001
+    except ValueError:
+        port = 8001
+    log_path = os.path.join(tempfile.gettempdir(), "haoce_qwen_tts_server.log")
+    env = dict(os.environ)
+    with open(log_path, "a", encoding="utf-8", errors="replace") as handle:
+        handle.write("\n===== %s 好策拉起 Qwen3-TTS 服务 =====\n"
+                     % time.strftime("%Y-%m-%d %H:%M:%S"))
+        handle.flush()
+        flags = 0x08000000 if os.name == "nt" else 0
+        proc = subprocess.Popen(
+            [python, "-u", server, "--port", str(port)],
+            cwd=os.path.dirname(server), env=env, stdin=subprocess.DEVNULL,
+            stdout=handle, stderr=subprocess.STDOUT, creationflags=flags,
+            close_fds=True,
+        )
+    print("    正在加载本地 Qwen3-TTS 模型（首次约 20–90 秒，请稍候）…")
+    started = time.time()
+    while time.time() - started < 240:
+        if _local_tts_health(cfg):
+            print("    Qwen3-TTS 服务就绪（%.0f 秒）" % (time.time() - started))
+            return
+        if proc.poll() is not None:
+            raise RuntimeError(
+                "Qwen3-TTS 服务启动失败（退出码 %s），详见日志 %s"
+                % (proc.returncode, log_path))
+        time.sleep(2)
+    raise RuntimeError("Qwen3-TTS 服务启动超时（240 秒），详见日志 %s" % log_path)
+
+
+def _ensure_local_tts() -> None:
+    with LOCAL_TTS_LOCK:
+        cfg = load_config()
+        if _local_tts_health(cfg):
+            return
+        if not cfg.get("cosyvoice_autostart", True):
+            raise RuntimeError(
+                "本地 Qwen3-TTS 服务未启动：%s（可在 ai_config.json 打开 cosyvoice_autostart）"
+                % _local_tts_base(cfg.get("cosyvoice_url") or ""))
+        _spawn_local_tts(cfg)
+
+
 async def synth_wav_cosyvoice(text: str) -> bytes:
-    """本地 CosyVoice2 POST /tts -> audio/wav 字节（音色从 ai_config.json 读，免联网）。"""
+    """本地 Qwen3-TTS：按句切成约 10 秒小段逐段带底噪合成，再在本地拼成一条 WAV。"""
     import aiohttp
     _, url = _tts_cfg()
     cfg = load_config()
-    payload = {"text": text}
+    await asyncio.to_thread(_ensure_local_tts)
+    chunks = split_text_for_tts(text)
+    if not chunks:
+        raise RuntimeError("没有可合成的文本")
+    base = {}
     pv = (cfg.get("cosyvoice_prompt_wav") or "").strip()
     pt = (cfg.get("cosyvoice_prompt_text") or "").strip()
     if pv:
-        payload["prompt_wav"] = pv
+        base["prompt_wav"] = pv
     if pt:
-        payload["prompt_text"] = pt
+        base["prompt_text"] = pt
+    if len(chunks) > 1:
+        print(f"    Qwen 分段合成：{len(chunks)} 段，约 10 秒/段，完成后本地合并")
     timeout = aiohttp.ClientTimeout(total=600, sock_read=600)
+    parts = []
     async with aiohttp.ClientSession(timeout=timeout) as sess:
-        try:
-            async with sess.post(url, json=payload) as resp:
-                if resp.status != 200:
-                    body = await resp.text()
-                    raise RuntimeError(f"CosyVoice2 /tts 返回 {resp.status}: {body[:200]}")
-                return await resp.read()
-        except aiohttp.ClientError as e:
-            raise RuntimeError(
-                f"连不上本地 CosyVoice2（{url}）：{e!r}。"
-                "请先在 8001 端口启动 cosyvoice_tts_server.py --port 8001")
+        for index, chunk in enumerate(chunks, 1):
+            try:
+                async with sess.post(url, json={"text": chunk, "max_chars": MAX_CHUNK_WEIGHT, **base}) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        raise RuntimeError(f"Qwen3-TTS /tts 返回 {resp.status}: {body[:200]}")
+                    parts.append(await resp.read())
+            except aiohttp.ClientError as e:
+                raise RuntimeError(
+                    f"连不上本地 Qwen3-TTS（{url}）：{e!r}。"
+                    "请确认显存空闲，或手动运行 qwen_tts_server.py --port 8001")
+            if len(chunks) > 1:
+                print(f"      [{index}/{len(chunks)}] 已合成 {len(chunk)} 字符")
+    return merge_wav_bytes(parts)
 
 
 async def synth_mp3_edge(text: str, voice: str) -> bytes:
@@ -392,7 +483,7 @@ async def synth_mp3_edge(text: str, voice: str) -> bytes:
 async def tts_to_amr(text: str, out_amr: str, voice: str = "en-US-AriaNeural") -> str:
     """文字 -> 音频 -> AMR-NB（好策朗读只收 amr）。
 
-    默认走本地 CosyVoice2（音色复刻、离线）；ai_config.json 里
+    默认走本地 Qwen3-TTS（音色复刻、离线）；ai_config.json 里
     "tts_backend": "edge" 可切回微软在线语音。
     """
     os.makedirs(os.path.dirname(out_amr), exist_ok=True)
@@ -581,13 +672,14 @@ async def submit_items(h: HaoCe, items: list, book_id: str, go: bool, out_dir: s
             extra = f"章节《{truncate(it.get('chapter', ''), 18)}》"
         else:
             extra = f"标题「{truncate(it.get('title', ''), 26)}」"
-        results.append({"kind": kind, "ok": None, "word_count": wc, "char_count": cc,
-                        "dry_run": True})
+        rec = {"kind": kind, "ok": None, "word_count": wc, "char_count": cc,
+               "dry_run": not go}
         print(f"\n{idx}. {label}  {wc} 词 / {cc} 字  门槛 {need} 词 {mark(wc, need)}")
         print(f"   {extra}")
         print(f"   {truncate(it['text'].replace(chr(10), ' '), 96)}")
+        results.append(rec)
         if wc < need:
-            results[-1].update({"ok": False, "reason": "字数不足"})
+            rec.update({"ok": False, "reason": "字数不足"})
             print("   ✘ 字数不够，跳过提交")
 
     if not go:
@@ -614,13 +706,11 @@ async def submit_items(h: HaoCe, items: list, book_id: str, go: bool, out_dir: s
                 note = f"  音频 {res['_amr']['duration_sec']:.1f} 秒"
             print(f"  {idx}. {label}  {wc} 词  " + ("成功 ✔" if ok else f"失败 ✘ 错误码 {err}")
                   + f" {(res or {}).get('error_des', '')}{note}")
-            results.append({"kind": kind, "ok": ok, "word_count": wc, "char_count": cc,
-                            "res": res})
+            results[idx - 1].update({"ok": ok, "dry_run": False, "res": res})
             await asyncio.sleep(6)   # 写请求间隔，避免限流
         except Exception as e:
             print(f"  {idx}. {label}  异常 ✘ {e!r}")
-            results.append({"kind": kind, "ok": False, "reason": repr(e),
-                            "word_count": wc, "char_count": cc})
+            results[idx - 1].update({"ok": False, "dry_run": False, "reason": repr(e)})
     return results
 
 
@@ -705,6 +795,8 @@ async def main():
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
     ap.add_argument("--provider", default=None, help="覆盖 ai_config.json 的 provider")
     ap.add_argument("--model", default=None, help="覆盖模型名")
+    ap.add_argument("--route", choices=["daily", "dalit"], default=None,
+                    help="Magpie 路由组：daily=每日更新 group/group-4，dalit=达利特 group/group")
     ap.add_argument("--corpus", action="store_true", help="只重建语料缓存")
     ap.add_argument("--books", action="store_true", help="列出课程里还有缺口的书")
     ap.add_argument("--show-config", action="store_true", help="打印当前 LLM 配置")
@@ -713,10 +805,16 @@ async def main():
     args = ap.parse_args()
 
     cfg = load_config()
-    if args.provider:
-        cfg["provider"] = args.provider
-    if args.model:
-        cfg["model"] = args.model
+    if args.provider or args.model:
+        # 命令行覆盖供应商时，必须清掉配置文件里上一家的 base_url/path/model，
+        # 否则 --provider ollama 仍会打到原来那家的地址（表现为 401 / 一题没做）。
+        cfg = apply_provider(cfg, args.provider or (cfg.get("provider") or "deepseek"),
+                             args.model)
+    if args.route:
+        if (cfg.get("provider") or "").lower() != "magpie":
+            cfg = apply_provider(cfg, "magpie")
+        from ai_client import MAGPIE_ROUTES
+        cfg["model"] = MAGPIE_ROUTES[args.route][0]
 
     if args.set_config:
         from ai_client import edit_config_interactive
@@ -792,7 +890,12 @@ async def main():
             sys.exit(str(e))
         print(f"LLM：{describe(cfg)}")
 
-        items = await gen_items(llm, h, ctx, corpus, kinds, args.count)
+        try:
+            items = await gen_items(llm, h, ctx, corpus, kinds, args.count)
+        except LLMError as e:
+            print(f"\n生成失败：{e}")
+            print("先在菜单 8 测一下接口；本机 Ollama 要先启动。")
+            sys.exit(1)
         os.makedirs(args.out, exist_ok=True)
         plan_path = os.path.join(args.out, f"plan_{ctx['book_id']}.json")
         with open(plan_path, "w", encoding="utf-8") as f:

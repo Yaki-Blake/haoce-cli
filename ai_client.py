@@ -62,6 +62,19 @@ PROVIDERS = {
         "api_key_env": "",           # 本地无需 key
         "model": "qwen2.5:7b",
     },
+    "magpie": {
+        # DSH profile 里 magpie 的 openai-completions 路由，key 走 DSH refs。
+        "base_url": "http://127.0.0.1:3425/v1",
+        "path": "/chat/completions",
+        "api_key_env": "MAGPIE_GATEWAY_KEY",
+        "model": "group/group-4",
+    },
+}
+
+# Magpie 路由组：用户在菜单里只在这两个之间选。
+MAGPIE_ROUTES = {
+    "daily": ("group/group-4", "每日更新 · routing group"),
+    "dalit": ("group/group", "达利特 · routing group"),
 }
 
 DEFAULT_CONFIG = {
@@ -88,6 +101,7 @@ PROVIDER_HINT = {
     "openai": "OpenAI 官方（gpt 系列，国内直连常超时）",
     "zhipu": "智谱 GLM（glm-4.5-flash 免费档可用）",
     "ollama": "本机 Ollama（离线，不需要 key）",
+    "magpie": "Magpie 本地网关（复用 DSH 凭据；每日更新 / 达利特）",
     "custom": "自定义地址（自己填 URL，比如中转站或自建网关）",
 }
 
@@ -97,6 +111,7 @@ CREDENTIAL_REF_NAMES = {
     "deepseek": "DEEPSEEK_API_KEY",
     "shusheng": "SHUSHENG_API_KEY",
     "minimax": "MINIMAX_H3_API_KEY",
+    "magpie": "MAGPIE_GATEWAY_KEY",
 }
 
 
@@ -126,6 +141,24 @@ def save_config(cfg: dict, path: str = CONFIG_FILE) -> None:
     safe = {k: v for k, v in cfg.items() if k not in ("api_key",)}
     with open(path, "w", encoding="utf-8") as f:
         json.dump(safe, f, ensure_ascii=False, indent=2)
+
+
+def apply_provider(cfg: dict, provider: str, model: str | None = None) -> dict:
+    """切换供应商：清掉上一家专属的地址/路径/模型，避免新供应商串到旧端点。
+
+    只清"仍是上一家默认值"的字段；用户自己填的自定义地址会保留。
+    """
+    old_provider = (cfg.get("provider") or "").lower()
+    new_provider = (provider or "").lower()
+    if old_provider and old_provider != new_provider:
+        old = PROVIDERS.get(old_provider, {})
+        for key in ("base_url", "path", "model"):
+            if cfg.get(key) == old.get(key):
+                cfg[key] = None
+    cfg["provider"] = new_provider
+    if model is not None:
+        cfg["model"] = model or None
+    return cfg
 
 
 def _read_credential_refs(path: str) -> dict:
@@ -414,20 +447,18 @@ def edit_config_interactive(cfg: dict | None = None, path: str = CONFIG_FILE) ->
     if name not in PROVIDERS and name != "custom":
         print(f"没这个供应商：{name}。可选：{', '.join(list(PROVIDERS) + ['custom'])}")
         return cfg
-    if name != cur:
-        # 换供应商：把上一家的地址/路径/模型清掉，避免串味
-        old = PROVIDERS.get(cur, {})
-        if cfg.get("base_url") and cfg.get("base_url") == old.get("base_url"):
-            cfg["base_url"] = None
-        if cfg.get("path") and cfg.get("path") == old.get("path"):
-            cfg["path"] = None
-        if cfg.get("model") and cfg.get("model") == old.get("model"):
-            cfg["model"] = None
-    cfg["provider"] = name
+    apply_provider(cfg, name)
 
     preset = PROVIDERS.get(name, {})
-    default_model = cfg.get("model") or preset.get("model") or ""
-    cfg["model"] = _ask("模型名（回车用默认）", default_model) or None
+    if name == "magpie":
+        print("  Magpie 路由组：")
+        print("    1. group/group-4  每日更新（默认）")
+        print("    2. group/group    达利特")
+        route = _ask("选哪个路由组？（回车 = 1 每日更新）", "1")
+        cfg["model"] = MAGPIE_ROUTES["dalit"][0] if route.strip() == "2" else MAGPIE_ROUTES["daily"][0]
+    else:
+        default_model = cfg.get("model") or preset.get("model") or ""
+        cfg["model"] = _ask("模型名（回车用默认）", default_model) or None
 
     default_base = cfg.get("base_url") or preset.get("base_url") or ""
     base = _ask("接口地址 base_url", default_base)

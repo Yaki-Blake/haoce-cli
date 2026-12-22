@@ -5,7 +5,7 @@
   "path": null,
   "temperature": 0.85,
   "max_tokens": 4096,
-  "tts_backend": "cosyvoice",
+  "tts_backend": "qwen",
   "cosyvoice_url": "http://127.0.0.1:8001/tts",
   "cosyvoice_prompt_wav": "C:\\path\\to\\your\\voice.wav",
   "cosyvoice_prompt_text": "填你的参考音频对应的原文（音色克隆用）",
@@ -14,5 +14,8 @@
   "retry_wait": 5,
   "credentials_file": null,
   "api_key_env": null,
-  "api_key_file": null
+  "api_key_file": null,
+  "cosyvoice_python": "F:\\Qwen3-TTS-12Hz-1.7B-Base\\.venv\\Scripts\\python.exe",
+  "cosyvoice_server": "F:\\Qwen3-TTS-12Hz-1.7B-Base\\qwen_tts_server.py",
+  "cosyvoice_autostart": true
 }

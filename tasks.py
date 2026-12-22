@@ -71,7 +71,7 @@ def _check_words(text, need, label):
 
 # ---------- 只读 ----------
 async def cmd_gates(h, args):
-    from pretty import bar, mark, ratio, section, table
+    from pretty import bar, fmt_dur, mark, ratio, section, table
 
     detail = await h.get_book_detail(args.book)
     data = detail.get("data") or {}
@@ -108,6 +108,12 @@ async def cmd_gates(h, args):
     print(section(f"任务完成情况 · {title}（书号 {args.book}）"))
     if writer:
         print(f"作者：{writer}")
+    isbn = book.get("isbn") or {}
+    rt = await h.get_book_read_time(args.book, novel_id=isbn.get("novel_id"))
+    read_line = f"阅读时长：{fmt_dur(rt['seconds'])}"
+    if rt["total_chapters"]:
+        read_line += f"（已读完 {rt['read_chapters']}/{rt['total_chapters']} 章）"
+    print(read_line)
     data_rows = []
     for name, need, have, min_words in rows:
         data_rows.append([name, str(have), str(need), mark(have, need),

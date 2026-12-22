@@ -67,7 +67,7 @@ def show_books_progress():
     import asyncio
     from haoce import HaoCe
     from tasks import load_cookie
-    from pretty import table, truncate
+    from pretty import fmt_dur, table, truncate
     from ai_task import get_gates
 
     async def fetch():
@@ -77,12 +77,13 @@ def show_books_progress():
             gates = {}
             for ub in books:
                 gates[str(ub.book_id)] = await get_gates(h, str(ub.book_id))
+            st = await h.get_read_status()
         finally:
             await h.close()
-        return books, gates
+        return books, gates, st
 
     try:
-        books, gates = asyncio.run(fetch())
+        books, gates, st = asyncio.run(fetch())
     except Exception as e:
         print(f"读书架出错：{type(e).__name__}: {e}")
         return None, None
@@ -96,6 +97,7 @@ def show_books_progress():
         g = gates.get(bid, {}) or {}
         need = g.get("need", {}) or {}
         have = g.get("have", {}) or {}
+        rt = int(g.get("read_time", 0) or 0)
         cells = []
         miss = 0
         for key, _ in pairs:
@@ -104,17 +106,19 @@ def show_books_progress():
             cells.append("—" if (not n or hv >= n) else f"{hv}/{n}✘")
             if n and hv < n:
                 miss += n - hv
-        enriched.append((bid, name, cells, miss))
-    enriched.sort(key=lambda x: (-x[3], x[0]))
+        enriched.append((bid, name, rt, cells, miss))
+    enriched.sort(key=lambda x: (-x[4], x[0]))
 
     print("\n--- 全部书目任务进度（缺得多的排前面）---")
     if not enriched:
         print("书架上没有书。")
         return None, None
-    rows = [[str(i), bid, truncate(name, 80)] + cells
-            for i, (bid, name, cells, _) in enumerate(enriched, 1)]
-    print(table(["#", "书号", "书名"] + [p[1] for p in pairs], rows,
-                aligns=[">", ">", "<", ">", ">", ">", ">", ">"]))
+    if st is not None:
+        print(f"累计阅读时长：{fmt_dur(getattr(st, 'time', 0))}   今日阅读：{fmt_dur(getattr(st, 'today_time', 0))}")
+    rows = [[str(i), bid, truncate(name, 80), fmt_dur(rt) if rt else "—"] + cells
+            for i, (bid, name, rt, cells, _) in enumerate(enriched, 1)]
+    print(table(["#", "书号", "书名", "阅读时长"] + [p[1] for p in pairs], rows,
+                aligns=[">", ">", "<", ">", ">", ">", ">", ">", ">"]))
     all_bids = [b[0] for b in enriched]
     choice = input("填序号看某本书详细进度（回车 = 展示全部书籍）: ").strip()
     if not choice:
@@ -128,16 +132,9 @@ def show_books_progress():
 
 
 def _show_book_detail(bid):
-    """展开单本书的详细进度：门槛表 + 章节明细。"""
+    """展开单本书的详细进度：门槛表。"""
     print(f"\n--- 书号 {bid} 的详细进度 ---")
     run([sys.executable, "-u", os.path.join(HERE, "tasks.py"), "gates", "--book", bid])
-    s = web_login.new_session()
-    if web_login.load_cookie(s) and web_login.is_logged_in(s):
-        try:
-            web_login.status(s, bid, detail_only=True)
-        except Exception as e:
-            print(f"查询阅读情况出错：{type(e).__name__}: {e}")
-
 
 def do_progress():
     """看书目进度：默认列全部书，选序号看单本，回车看全部书的详情。"""

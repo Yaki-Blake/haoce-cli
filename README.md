@@ -92,3 +92,10 @@ __pycache__/           Python 字节码
 ## 使用
 
 双击 `启动.bat` 就知道怎么用了。
+
+`ai_config.json` 默认接 Magpie 本地网关（`http://127.0.0.1:3425/v1`），复用 DSH 凭据里的
+`MAGPIE_GATEWAY_KEY`，不用自己填 key。默认路由组是「每日更新」`group/group-4`；菜单 4 里
+可临时切到「达利特」`group/group`，菜单 8 也能永久改。Magpie 需要先启动托盘程序。
+菜单 4「AI 做题」会先检查接口，再问提交方式：回车或选 1 = 生成并真提交，选 2 = 只生成不提交（演练）。
+命令行 `ai_task.py` 仍保持 dry-run 默认，必须显式加 `--go` 才会写平台；`--route daily|dalit`
+可切换路由组。

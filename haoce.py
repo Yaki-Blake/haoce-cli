@@ -613,6 +613,25 @@ class HaoCe:
             chapters_view_data_list = list(map(lambda data:self.ChapterViewData(**data),response_json['data']['vList'].values()))
             return dict(map(lambda data:(data.cp_id,data),chapters_view_data_list))
 
+    async def get_book_read_time(self, book_id, novel_id=None) -> dict:
+        """汇总一本书的阅读时长（秒）和读完章节数（整体状态，不展开每章）。"""
+        if not novel_id:
+            try:
+                isbn = await self.get_book_isbn(str(book_id))
+                novel_id = getattr(isbn, "novel_id", None)
+            except Exception:
+                novel_id = None
+        if not novel_id:
+            return {"seconds": 0, "read_chapters": 0, "total_chapters": 0}
+        try:
+            views = await self.get_chapters_view_data(str(novel_id))
+        except Exception:
+            return {"seconds": 0, "read_chapters": 0, "total_chapters": 0}
+        vals = list((views or {}).values())
+        seconds = sum(int(getattr(v, "dtime", 0) or 0) for v in vals)
+        read = sum(1 for v in vals if int(getattr(v, "progress", 0) or 0) >= 10000)
+        return {"seconds": seconds, "read_chapters": read, "total_chapters": len(vals)}
+
     async def get_chapter_content(self,novel_raw_data,cp_id) -> ChapterContent:
         post_data = {}
         post_data.update(flatten_dict(raw = novel_raw_data,root_name = 'novel'))
@@ -768,10 +787,22 @@ class HaoCe:
         fields.update(self.__get_dict_mb())
         form = aiohttp.FormData()
         for key,value in fields.items():
+            # multipart 字段值必须是 str/bytes；__get_dict_mb() 里的
+            # MB_os[android]/MB_os[plus] 等是 bool，直接 add_field 会让 aiohttp
+            # 抛 TypeError: Can not serialize value type: <class 'bool'>。
+            # urlencoded 路径下 urllib 会自动 str() 化，这里显式转换保持一致。
+            if not isinstance(value, (str, bytes, bytearray)):
+                value = str(value)
             form.add_field(key,value)
         form.add_field("file",audio_bytes,filename = audio_name,content_type = "audio/amr")
-        async with self.__session.post(self.__base_url + "/book/topicAdd/tag3",data = form,headers = self.__get_dict_default_headers({
+        # With FormData, aiohttp must set multipart/form-data (with boundary)
+        # itself.  The default headers carry application/x-www-form-urlencoded,
+        # which must be removed.  Passing "Content-Type": None used to work, but
+        # aiohttp >= 3.13 raises TypeError: Cannot serialize non-str key None while
+        # serializing headers, so drop the key explicitly instead.
+        headers = self.__get_dict_default_headers({
             "Referer": "https://appclient.haoce.com/app/page/topicNew?tag_id=3",
-            "Content-Type":None,
-        })) as response:
+        })
+        headers.pop("Content-Type", None)
+        async with self.__session.post(self.__base_url + "/book/topicAdd/tag3",data = form,headers = headers) as response:
             return await response.json()
